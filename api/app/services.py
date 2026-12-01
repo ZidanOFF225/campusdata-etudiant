@@ -26,7 +26,7 @@ def _count_measurements(session: Session, dataset_id: uuid.UUID) -> int:
 def _dataset_read(session: Session, dataset: Dataset) -> dict:
     return {
         "id": dataset.id,
-        "name": dataset.name,
+        "name": dataset.name,   
         "description": dataset.description,
         "owner": dataset.owner,
         "created_at": dataset.created_at,
@@ -103,7 +103,8 @@ def list_ingestions(session: Session, dataset_id: uuid.UUID, status: str | None)
     query = select(Ingestion).where(Ingestion.dataset_id == dataset_id)
     if status is not None:
         query = query.where(Ingestion.status == status)
-    return session.execute(query.order_by(Ingestion.created_at.desc())).scalars().all()
+    #return session.execute(query.order_by(Ingestion.created_at.desc())).scalars().all()
+    return list(session.scalars(query.order_by(Ingestion.created_at.desc(), Ingestion.id)))
 
 
 def get_ingestion(session: Session, ingestion_id: uuid.UUID) -> Ingestion:
@@ -113,10 +114,12 @@ def get_ingestion(session: Session, ingestion_id: uuid.UUID) -> Ingestion:
     return ingestion
 
 
-def retry_ingestion(session: Session, ingestion_id: uuid.UUID) -> Ingestion:
+
+def retry_ingestionOld(session: Session, ingestion_id: uuid.UUID) -> Ingestion:
     # TODO : charger le dépôt avec session.get(Ingestion, ingestion_id, with_for_update=True)
     #        404 s'il n'existe pas ; Conflict("Ingestion cannot be retried") s'il n'est pas failed ;
     #        sinon status = "pending", compteurs/error_message/dates à None, errors = [], commit.
+ 
     ingestion = session.get(Ingestion, ingestion_id, with_for_update=True)
     if ingestion is None:
         raise NotFound("Ingestion not found")
@@ -134,8 +137,25 @@ def retry_ingestion(session: Session, ingestion_id: uuid.UUID) -> Ingestion:
     session.commit()
     return ingestion
 
+def retry_ingestion(session: Session, ingestion_id: uuid.UUID) -> Ingestion:
+    # with_for_update : verrouiller la ligne pour que deux relances ne se croisent pas.
+    ingestion = session.get(Ingestion, ingestion_id, with_for_update=True)
+    if ingestion is None:
+        session.rollback()
+        raise NotFound("Ingestion not found")
+    if ingestion.status != "failed":
+        session.rollback()
+        raise Conflict("Ingestion cannot be retried")
+    ingestion.status = "pending"
+    ingestion.rows_total = ingestion.rows_accepted = None
+    ingestion.rows_rejected = ingestion.rows_duplicate = None
+    ingestion.errors = []
+    ingestion.error_message = None
+    ingestion.started_at = ingestion.finished_at = None
+    session.commit()
+    return ingestion
 
-def dataset_stats(
+def dataset_statsOld(
     session: Session,
     dataset_id: uuid.UUID,
     room: str | None,
@@ -164,3 +184,32 @@ def dataset_stats(
         query = query.where(Measurement.measured_at < date_to)
     query = query.group_by(Measurement.room).order_by(Measurement.room)
     return session.execute(query).fetchall()
+
+def dataset_stats(
+    session: Session,
+    dataset_id: uuid.UUID,
+    room: str | None,
+    date_from: datetime | None,
+    date_to: datetime | None,
+) -> dict:
+    if session.get(Dataset, dataset_id) is None:
+        raise NotFound("Dataset not found")
+    query = select(
+        Measurement.room,
+        func.count().label("measurements"),
+        func.round(func.avg(Measurement.co2_ppm), 1).label("co2_avg"),
+        func.min(Measurement.co2_ppm).label("co2_min"),
+        func.max(Measurement.co2_ppm).label("co2_max"),
+        func.round(func.avg(Measurement.temperature_c), 1).label("temperature_avg"),
+        func.round(func.avg(Measurement.humidity_pct), 1).label("humidity_avg"),
+        func.max(Measurement.measured_at).label("last_measured_at"),
+    ).where(Measurement.dataset_id == dataset_id)
+    if room is not None:
+        query = query.where(Measurement.room == room)
+    if date_from is not None:
+        query = query.where(Measurement.measured_at >= date_from)  # from : inclus
+    if date_to is not None:
+        query = query.where(Measurement.measured_at < date_to)  # to : exclu
+    query = query.group_by(Measurement.room).order_by(Measurement.room)
+    rooms = [dict(row._mapping) for row in session.execute(query)]
+    return {"dataset_id": dataset_id, "room": room, "from": date_from, "to": date_to, "rooms": rooms}

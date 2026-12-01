@@ -26,6 +26,20 @@ def test_version():
     """La route de version expose la clé attendue par la vérification release."""
     assert "version" in client.get("/api/version").json()
 
+
+def test_ingestion_openapi_declares_raw_csv_upload():
+    """Swagger doit proposer un fichier CSV brut avec le media type attendu."""
+    operation = client.get("/openapi.json").json()["paths"][
+        "/api/datasets/{dataset_id}/ingestions"
+    ]["post"]
+    request_body = operation["requestBody"]
+    assert request_body["required"] is True
+    assert request_body["content"]["text/csv"]["schema"] == {
+        "type": "string",
+        "format": "binary",
+    }
+
+
 # TODO S2 : compléter avec les tests métier sur PostgreSQL (campus_test).
 # Organiser chaque scénario en préparation, action, vérification observable.
 # Ingestion : utiliser les fichiers de data/ et vérifier les compteurs

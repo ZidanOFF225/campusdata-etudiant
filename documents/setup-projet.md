@@ -297,11 +297,6 @@ $createBody = [System.Text.Encoding]::UTF8.GetBytes($createJson)
 $dataset = Invoke-RestMethod -Method Post -Uri "$API_URL/api/datasets" -ContentType "application/json; charset=utf-8" -Body $createBody
 $DATASET_ID = $dataset.id
 "Jeu : $DATASET_ID"
-PPPPPPPPPPPPPPPPPPPPPP
-
-$dataset = Invoke-RestMethod -Method Post -Uri "$API_URL/api/datasets" -ContentType "application/json" -Body (@{ name = "Batiment A" } | ConvertTo-Json)
-$DATASET_ID = $dataset.id
-"Jeu : $DATASET_ID"
 ```
 
 La réponse attendue contient un UUID après `Jeu :`. Si la requête échoue,
@@ -327,6 +322,111 @@ $resultat.status
 Le statut initial attendu est `pending` : l'API a reçu le fichier, mais le
 worker ne l'a pas encore traité. Le corps CSV doit respecter la limite de
 taille configurée par l'API.
+
+### Essayer les trois fichiers CSV
+
+Chaque fichier est déposé dans son propre jeu de données. Pour pouvoir
+redéposer ensuite le fichier de référence dans le même jeu, la boucle
+mémorise son identifiant dans `$DATASET_ID`. Exécuter depuis la racine du
+dépôt, dans le même terminal que celui où `$API_URL` est défini :
+
+```powershell
+$files = @(
+    "mesures-avec-erreurs.csv",
+    "en-tete-invalide.csv",
+    "mesures-salles-2026-10-05.csv"
+)
+
+foreach ($file in $files) {
+    $name = "Essai $file $(Get-Random)"
+    $json = @{ name = $name } | ConvertTo-Json -Compress
+    $body = [System.Text.Encoding]::UTF8.GetBytes($json)
+    $newDataset = Invoke-RestMethod -Method Post -Uri "$API_URL/api/datasets" -ContentType "application/json; charset=utf-8" -Body $body
+
+    if ($file -eq "mesures-salles-2026-10-05.csv") {
+        $DATASET_ID = $newDataset.id
+    }
+
+    $ingestion = Invoke-RestMethod -Method Post -Uri "$API_URL/api/datasets/$($newDataset.id)/ingestions?filename=$file" -ContentType "text/csv" -InFile ".\data\$file"
+    "{0} : {1}" -f $ingestion.filename, $ingestion.status
+}
+"Jeu de référence : $DATASET_ID"
+```
+
+Les trois dépôts devraient d'abord afficher `pending`; le worker les traitera
+ensuite. La variable `$DATASET_ID` correspond au jeu qui contient le fichier
+de référence, pas à un identifiant supposé ou à l'un des autres jeux.
+
+### Déposer une deuxième fois le fichier de référence
+
+Cette étape réutilise le jeu de référence créé par la boucle ci-dessus. Il
+faut rester dans le même terminal afin de conserver `$DATASET_ID` :
+
+```powershell
+$second = Invoke-RestMethod -Method Post -Uri "$API_URL/api/datasets/$DATASET_ID/ingestions?filename=deuxieme.csv" -ContentType "text/csv" -InFile ".\data\mesures-salles-2026-10-05.csv"
+$second.status
+```
+
+La réponse attendue est initialement `pending`. Si ce terminal a été fermé,
+les variables PowerShell ont été perdues : recréer le jeu de référence et
+réexécuter la boucle, ou restaurer `$DATASET_ID` avec l'UUID du jeu existant.
+
+### Consulter le résultat du traitement
+
+Les variables `$API_URL`, `$DATASET_ID` et `$INGESTION_ID` doivent toujours
+être définies dans ce terminal. Si vous ouvrez un nouveau terminal, redéfinir
+`$API_URL` et recopier les UUID affichés lors de la création du jeu et du
+dépôt. Une fois le worker passé, lire le statut et les compteurs :
+
+```powershell
+$ingestion = Invoke-RestMethod -Uri "$API_URL/api/ingestions/$INGESTION_ID"
+$ingestion | Select-Object status, rows_accepted, rows_rejected, rows_duplicate | ConvertTo-Json -Compress
+```
+
+Le résultat est un objet JSON compact contenant le statut et les nombres de
+lignes acceptées, rejetées et comptées comme doublons.
+
+Vérifier ensuite le nombre total de mesures enregistrées pour le jeu :
+
+```powershell
+$dataset = Invoke-RestMethod -Uri "$API_URL/api/datasets/$DATASET_ID"
+$dataset.measurement_count
+```
+
+Le nombre affiché doit correspondre aux mesures enregistrées pour ce jeu.
+Si le dépôt est encore `pending`, le worker n'a peut-être pas fini : attendre
+un instant puis relire l'ingestion et le nombre de mesures.
+
+### Consulter les indicateurs et la liste des dépôts
+
+Après que le worker a traité le fichier de référence, afficher les indicateurs
+de la salle `A101` :
+
+```powershell
+$stats = Invoke-RestMethod -Uri "$API_URL/api/datasets/$DATASET_ID/stats?room=A101"
+$stats.rooms[0] | Select-Object measurements, co2_avg, co2_min, co2_max | ConvertTo-Json -Compress
+```
+
+Lister ensuite les dépôts du jeu et leurs statuts :
+
+```powershell
+$ingestions = Invoke-RestMethod -Uri "$API_URL/api/datasets/$DATASET_ID/ingestions"
+$ingestions | ForEach-Object { "{0} {1}" -f $_.filename, $_.status }
+```
+
+### Vérifier la relance et une période invalide
+
+La relance d'un dépôt déjà `succeeded` doit être refusée avec le code `409`.
+La période où `from` est après `to` doit produire `422`. `curl.exe` permet
+d'afficher ces codes sans que PowerShell interrompe la séquence sur l'erreur :
+
+```powershell
+curl.exe -sS -o NUL -w "relance d'un depot succeeded : %{http_code}`n" -X POST "$API_URL/api/ingestions/$INGESTION_ID/retry"
+curl.exe -sS -o NUL -w "periode inversee : %{http_code}`n" "$API_URL/api/datasets/$DATASET_ID/stats?from=2026-10-06T00:00:00Z&to=2026-10-05T00:00:00Z"
+```
+
+Vérifier que `$INGESTION_ID` désigne bien une ingestion dont le statut est
+`succeeded`; sinon, la relance peut être acceptée ou produire un autre résultat.
 
 ### Vérifier les réponses d'erreur
 
