@@ -1,41 +1,41 @@
-# CONTEXTE ÉTUDIANT : S4-S6 | image API construite (elle contient app.worker) et schéma initialisé
-# À PRÉPARER / ADAPTER : Conserver --once : chaque Job traite les dépôts en attente puis se termine.
-# CONTRÔLE ATTENDU : Un dépôt pending passe à succeeded en moins de deux minutes ; lire les logs du Job.
+# STUDENT CONTEXT: S4-S6 | API image built (it contains app.worker) and schema initialised
+# TO PREPARE / ADAPT: Keep --once: each Job processes the pending uploads then stops.
+# EXPECTED CHECK: A pending upload becomes succeeded in under two minutes; read the Job logs.
 #
 apiVersion: batch/v1
-# CronJob : Kubernetes crée un Job à chaque échéance ; le Job lance un Pod qui se termine.
-# Contrairement au Deployment API, aucun processus ne reste en attente entre deux passages.
+# CronJob: Kubernetes creates a Job at each tick; the Job starts a Pod that stops.
+# Unlike the API Deployment, no process stays waiting between two runs.
 kind: CronJob
 metadata:
   name: ingest
   namespace: campusdata
 spec:
-  # Toutes les minutes. Le délai entre dépôt et traitement est donc d'au plus ~1 min.
+  # Every minute. The delay between upload and processing is therefore at most ~1 min.
   schedule: "*/1 * * * *"
-  # Ne pas lancer un second Job si le précédent tourne encore. Le verrou SQL
-  # SKIP LOCKED protège aussi les données si deux workers coexistent.
+  # Do not start a second Job if the previous one is still running. The SQL
+  # SKIP LOCKED lock also protects the data if two workers coexist.
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
-  # Un passage manqué de plus de 60 s n'est pas rattrapé : le suivant suffira.
+  # A run missed by more than 60 s is not caught up: the next one is enough.
   startingDeadlineSeconds: 60
   jobTemplate:
     spec:
-      # Deux nouvelles tentatives au plus si le Pod échoue (par exemple DB indisponible).
+      # At most two new attempts if the Pod fails (for example database unavailable).
       backoffLimit: 2
-      # Borne de durée d'un passage : un traitement bloqué ne reste pas indéfiniment.
+      # Maximum duration of a run: a stuck processing does not stay forever.
       activeDeadlineSeconds: 300
-      # Nettoyer les Jobs terminés au bout d'une heure.
+      # Clean up finished Jobs after one hour.
       ttlSecondsAfterFinished: 3600
       template:
         metadata:
           labels:
             app: worker
         spec:
-          # Un Job ne redémarre pas son conteneur sur place ; Kubernetes recrée un Pod.
+          # A Job does not restart its container in place; Kubernetes creates a new Pod.
           restartPolicy: Never
           automountServiceAccountToken: false
-          # Mêmes droits que l'API : même image, même UID, aucun privilège.
+          # Same rights as the API: same image, same UID, no privilege.
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
@@ -44,7 +44,8 @@ spec:
               type: RuntimeDefault
           containers:
             - name: worker
-              # Même image que l'API : l'overlay cloud remplace aussi cette référence.
+              # Same image as the API: the cloud overlay also replaces this reference.
+              # No port: the worker receives no request, it queries db:5432.
               image: campus-api:local
               imagePullPolicy: IfNotPresent
               command: ["python", "-m", "app.worker", "--once"]

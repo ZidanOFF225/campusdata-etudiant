@@ -1,0 +1,64 @@
+# STUDENT CONTEXT: S4-S6 | API image built (it contains app.stream), Kafka and schema ready
+# TO PREPARE / ADAPT: Keep 1 replica (3 at most: one partition per consumer).
+# EXPECTED CHECK: Logs "message ...: accepted", lag of the campus-stream group back to 0.
+#
+apiVersion: apps/v1
+# Deployment and not CronJob: a Kafka consumer stays connected all the time
+# and receives the messages as soon as they arrive. The file worker runs once a minute.
+kind: Deployment
+metadata:
+  name: stream
+  namespace: campusdata
+spec:
+  # The consumers of the group share the 3 partitions: beyond 3, a Pod waits idle.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stream
+  template:
+    metadata:
+      labels:
+        app: stream
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Same rights as the API: same image, same UID, no privilege.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: stream
+          # Same image as the API: the cloud overlay replaces this reference too.
+          # No port: the consumer receives no request, it reads kafka:9092.
+          image: campus-api:local
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "app.stream"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: campus-secrets
+                  key: DATABASE_URL
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,17 +1,17 @@
-# CONTEXTE ÉTUDIANT : S4-S6 | namespace, ConfigMap et Secret déjà présents
-# À PRÉPARER / ADAPTER : Conserver un seul réplica DB ; ne pas remplacer le PVC pour résoudre une panne.
-# CONTRÔLE ATTENDU : Attendre DB prête/PVC Bound puis vérifier le jeu témoin après remplacement du Pod.
+# STUDENT CONTEXT: S4-S6 | namespace, ConfigMap and Secret already present
+# TO PREPARE / ADAPT: Keep a single database replica; never replace the PVC to solve an outage.
+# EXPECTED CHECK: Wait for database ready/PVC Bound then check the witness dataset after the Pod is replaced.
 #
 apiVersion: v1
-# Demande de stockage ; le provisionneur local-path crée le volume local.
+# Storage request; the local-path provisioner creates the local volume.
 kind: PersistentVolumeClaim
 metadata:
   name: pgdata
   namespace: campusdata
 spec:
-  # ReadWriteOnce concerne le montage sur un nœud ; ce n’est pas une réplication.
+  # ReadWriteOnce is about mounting on one node; it is not replication.
   accessModes: [ReadWriteOnce]
-  # Vérifier cette classe dans k3d/K3s ; le stockage dépend du nœud du TP.
+  # Check this class in k3d/K3s; storage depends on the lab's node.
   storageClassName: local-path
   resources:
     requests:
@@ -23,10 +23,10 @@ metadata:
   name: db
   namespace: campusdata
 spec:
-  # Un seul serveur PostgreSQL. Ne pas scaler ce Deployment pour répliquer la DB.
+  # A single PostgreSQL server. Never scale this Deployment to replicate the database.
   replicas: 1
   strategy:
-    # Arrêter l’ancien Pod avant son remplaçant ; coupure attendue pendant le remplacement.
+    # Stop the old Pod before its replacement; an interruption is expected during the replacement.
     type: Recreate
   selector:
     matchLabels:
@@ -36,26 +36,27 @@ spec:
       labels:
         app: db
     spec:
-      # L’application n’appelle pas l’API Kubernetes : aucun jeton à monter.
+      # The application does not call the Kubernetes API: no token to mount.
       automountServiceAccountToken: false
       containers:
         - name: db
           image: postgres:17-alpine
-          # Importer POSTGRES_USER et POSTGRES_DB depuis la ConfigMap.
+          # Import POSTGRES_USER and POSTGRES_DB from the ConfigMap.
           envFrom:
             - configMapRef:
                 name: campus-config
-          # Lire uniquement le mot de passe depuis le Secret ; ne pas le coller ici.
+          # Read only the password from the Secret; never paste it here.
           env:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: campus-secrets
                   key: POSTGRES_PASSWORD
+          # Port PostgreSQL listens on inside the container.
           ports:
             - containerPort: 5432
-          # requests sert au placement ; limits borne les ressources du conteneur.
-          # Ces valeurs sont des points de départ à confronter aux mesures du TP.
+          # requests is used for scheduling; limits caps the container's resources.
+          # These values are starting points to compare with the lab's measurements.
           resources:
             requests:
               cpu: 100m
@@ -63,13 +64,13 @@ spec:
             limits:
               cpu: "1"
               memory: 512Mi
-          # Disponibilité PostgreSQL ; la readiness API vérifie en plus les tables métier.
+          # PostgreSQL availability; the API readiness also checks the business tables.
           readinessProbe:
             exec:
               command: [sh, -c, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
             initialDelaySeconds: 5
             periodSeconds: 5
-          # Monter le même PVC au chemin de données utilisé par PostgreSQL 17.
+          # Mount the same PVC at the data path used by PostgreSQL 17.
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
@@ -79,7 +80,7 @@ spec:
             claimName: pgdata
 ---
 apiVersion: v1
-# Service interne, nommé db : l’API utilise db:5432 dans son DSN.
+# Internal Service named db: the API uses db:5432 in its DSN.
 kind: Service
 metadata:
   name: db

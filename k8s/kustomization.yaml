@@ -12,7 +12,10 @@ resources:
   - 00-namespace.yaml
   - 10-config.yaml
   - 20-db.yaml
+  - 25-kafka.yaml
   - 30-api.yaml
   - 35-worker.yaml
+  - 36-stream.yaml
+  - 37-simulator.yaml
   - 40-web.yaml
   - 50-ingress.yaml

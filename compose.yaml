@@ -14,7 +14,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?required}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
       POSTGRES_DB: ${POSTGRES_DB:?required}
-    # Volume nommé : les fichiers PostgreSQL survivent au remplacement du conteneur.
+    # Internal port 5432: reachable by api and worker under the name db:5432.
+    # expose documents the port without publishing it on the laptop (no ports:).
+    expose:
+      - "5432"
+    # Named volume: the PostgreSQL files survive the replacement of the container.
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -35,8 +39,12 @@ services:
         APP_VERSION: ${APP_VERSION:-dev}
     environment:
       DATABASE_URL: ${DATABASE_URL:?required}
-    # Attente initiale de PostgreSQL sain ; ne remplace pas la gestion des pannes.
-    # Après S2, exécuter init_db avant d’attendre la readiness complète de l’API.
+    # Internal port 8000 (Uvicorn): reachable by web under the name api:8000.
+    # Not published on the laptop: the browser always goes through web:8080.
+    expose:
+      - "8000"
+    # Initial wait for a healthy PostgreSQL; does not replace failure handling.
+    # After S2, run init_db before waiting for the API's full readiness.
     depends_on:
       db:
         condition: service_healthy
@@ -61,10 +69,75 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+  # Kafka broker: receives the simulator's measurements and keeps them until they are read.
+  kafka:
+    image: apache/kafka:4.1.0
+    environment:
+      # KRaft mode: a single process is both broker and controller (no ZooKeeper).
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      # Address given to clients: the service name on the Compose network.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # A single broker: each internal piece of data has only one copy.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Topic created on first use, with 3 partitions.
+      KAFKA_NUM_PARTITIONS: 3
+      # Messages kept 24 h, even once read: Kafka is not a database.
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx256m"
+    # Internal port 9092: reachable by simulator and stream under the name kafka:9092.
+    # Never published on the laptop (no ports:).
+    expose:
+      - "9092"
+    # Named volume: unread messages and read positions survive the container.
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+    healthcheck:
+      # The port answers: the broker accepts connections.
+      test: ["CMD-SHELL", "nc -z localhost 9092"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    restart: unless-stopped
+  # Sensor simulator: same image as the API, it publishes one measurement per room
+  # every 10 s to the campus.measurements topic. No port.
+  simulator:
+    image: campus-api:local
+    command: ["python", "-m", "app.simulator"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SIMULATOR_INTERVAL_SECONDS: "10"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+  # Stream consumer: reads the topic and stores the measurements in PostgreSQL.
+  # The app.stream module is built in S2 (task 5b). No port.
+  stream:
+    image: campus-api:local
+    command: ["python", "-m", "app.stream"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?required}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
   web:
     image: campus-web:local
     build: ./web
     # Seul web est publié, sur la loopback du poste. DB et API restent internes.
+     # Format host:laptop_port:container_port -> http://127.0.0.1:8080 to Nginx :8080.
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -74,3 +147,4 @@ services:
 # Ne pas utiliser down -v pendant la preuve de persistance : cela supprime pgdata.
 volumes:
   pgdata:
+  kafkadata:

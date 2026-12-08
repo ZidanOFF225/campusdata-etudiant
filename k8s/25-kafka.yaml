@@ -1,0 +1,115 @@
+# STUDENT CONTEXT: S4-S6 | namespace created; no dependency on the database
+# TO PREPARE / ADAPT: Keep a single broker and enableServiceLinks: false (see below).
+# EXPECTED CHECK: kafka Pod ready, kafkadata PVC Bound, then lag of the campus-stream group at 0.
+#
+apiVersion: v1
+# Storage for the messages not read yet and for the read positions (offsets).
+kind: PersistentVolumeClaim
+metadata:
+  name: kafkadata
+  namespace: campusdata
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka
+  namespace: campusdata
+spec:
+  # A single broker: no replication of the messages. Do not scale this Deployment.
+  replicas: 1
+  strategy:
+    # Two brokers must never use the same PVC at the same time.
+    type: Recreate
+  selector:
+    matchLabels:
+      app: kafka
+  template:
+    metadata:
+      labels:
+        app: kafka
+    spec:
+      automountServiceAccountToken: false
+      # IMPORTANT: without this line, Kubernetes injects KAFKA_PORT=tcp://... (a variable
+      # created for the Service named kafka). The image turns every KAFKA_* variable
+      # into a broker setting: port=tcp://... would prevent Kafka from starting.
+      enableServiceLinks: false
+      securityContext:
+        # appuser user of the apache/kafka image; fsGroup makes the PVC writable.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kafka
+          image: apache/kafka:4.1.0
+          env:
+            # KRaft mode: a single process is both broker and controller.
+            - { name: KAFKA_NODE_ID, value: "1" }
+            - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+            - { name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093" }
+            # Address given to clients: the Service name, resolved inside the namespace.
+            - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka:9092" }
+            - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: "CONTROLLER" }
+            - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT" }
+            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093" }
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - { name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0" }
+            - { name: KAFKA_NUM_PARTITIONS, value: "3" }
+            - { name: KAFKA_LOG_RETENTION_HOURS, value: "24" }
+            - { name: KAFKA_LOG_DIRS, value: "/var/lib/kafka/data" }
+            - { name: KAFKA_HEAP_OPTS, value: "-Xms256m -Xmx256m" }
+          ports:
+            - containerPort: 9092
+          # Kafka is a Java application: plan for the heap (256 Mi) and the rest.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          # Ready when the port accepts connections; alive as long as it accepts them.
+          readinessProbe:
+            tcpSocket:
+              port: 9092
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 9092
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/kafka/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: kafkadata
+---
+apiVersion: v1
+# Internal Service named kafka: simulator and stream use kafka:9092.
+kind: Service
+metadata:
+  name: kafka
+  namespace: campusdata
+spec:
+  selector:
+    app: kafka
+  ports:
+    - port: 9092
+      targetPort: 9092

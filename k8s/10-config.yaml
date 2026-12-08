@@ -1,14 +1,14 @@
-# CONTEXTE ÉTUDIANT : S4-S6 | configuration commune, namespace créé
-# À PRÉPARER / ADAPTER : Conserver campus pour nom/utilisateur ; les secrets sont créés séparément.
-# CONTRÔLE ATTENDU : Vérifier les noms de clés référencés par le Deployment DB.
+# STUDENT CONTEXT: S4-S6 | shared configuration, namespace created
+# TO PREPARE / ADAPT: Keep campus for name/user; secrets are created separately.
+# EXPECTED CHECK: Check the key names referenced by the database Deployment.
 #
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: campus-config
   namespace: campusdata
-# Paramètres non secrets. Le mot de passe et le DSN sont dans campus-secrets,
-# créé à l’exécution et volontairement absent des fichiers versionnés.
+# Non-secret settings. The password and the DSN are in campus-secrets,
+# created at run time and deliberately absent from the versioned files.
 data:
   POSTGRES_USER: campus
   POSTGRES_DB: campus

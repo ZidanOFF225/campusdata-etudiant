@@ -1,0 +1,58 @@
+# STUDENT CONTEXT: S4-S6 | API image built (it contains app.simulator) and Kafka ready
+# TO PREPARE / ADAPT: Set replicas to 0 to cut the stream (e.g. VM left running).
+# EXPECTED CHECK: Logs "message N -> room: valid"; the stream dataset grows in the interface.
+#
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simulator
+  namespace: campusdata
+spec:
+  # A single simulator: two copies would each send their measurements (as duplicates).
+  replicas: 1
+  selector:
+    matchLabels:
+      app: simulator
+  template:
+    metadata:
+      labels:
+        app: simulator
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: simulator
+          # Same image as the API; no port, it publishes to kafka:9092.
+          image: campus-api:local
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "app.simulator"]
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+            # One round of measurements (one per room) every 10 s.
+            - name: SIMULATOR_INTERVAL_SECONDS
+              value: "10"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
