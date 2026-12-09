@@ -3,6 +3,11 @@
 # CONTRÔLE ATTENDU : API locale vers campus ; terminal de tests séparé vers campus_test.
 #
 # S1-S2 uniquement : DB et reverse proxy conteneurisés, API exécutée sur le poste.
+
+# Lancer les services en arrière-plan :
+# docker compose -f compose.dev.yaml up -d
+
+
 name: campusdata-dev
 services:
   db:

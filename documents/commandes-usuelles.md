@@ -42,6 +42,14 @@ Docker Desktop doit être lancé. Depuis la racine du dépôt :
 docker compose --env-file .\.env -f .\compose.dev.yaml up -d db
 docker compose --env-file .\.env -f .\compose.dev.yaml ps
 ```
+Demarrage des services. Depuis la racine du dépôt :
+
+```powershell
+docker compose -f compose.dev.yaml up
+docker compose -f compose.dev.yaml up -d kafka
+```
+
+
 
 Attendre l'état `Up (healthy)`. PostgreSQL est accessible depuis le poste à
 `127.0.0.1:5433`. Pour afficher ses logs :
