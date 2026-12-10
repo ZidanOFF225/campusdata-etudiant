@@ -137,7 +137,7 @@ services:
     image: campus-web:local
     build: ./web
     # Seul web est publié, sur la loopback du poste. DB et API restent internes.
-     # Format host:laptop_port:container_port -> http://127.0.0.1:8080 to Nginx :8080.
+    # Format host:laptop_port:container_port -> http://127.0.0.1:8080 to Nginx :8080.
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

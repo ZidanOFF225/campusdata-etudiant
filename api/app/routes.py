@@ -68,7 +68,21 @@ def delete_dataset(dataset_id: uuid.UUID, session: Session = Depends(get_session
     return Response(status_code=204)
 
 
-@datasets.post("/{dataset_id}/ingestions", response_model=IngestionRead, status_code=202)
+@datasets.post(
+    "/{dataset_id}/ingestions",
+    response_model=IngestionRead,
+    status_code=202,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "text/csv": {
+                    "schema": {"type": "string", "format": "binary"},
+                }
+            },
+        }
+    },
+)
 def create_ingestion(
     dataset_id: uuid.UUID,
     request: Request,

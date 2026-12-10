@@ -21,6 +21,7 @@ Ce dossier est un **starter pédagogique**, pas l'application terminée. CampusD
 - `/api/version` : `dev` hors **image** ou version écrite au build.
 - Deux tests de socle : ils ne valident ni l'API métier, ni l'ingestion.
 - Trois fichiers CSV fictifs dans `data/` : un fichier valide (63 mesures), un fichier mêlant lignes valides, invalides et doublon, un fichier à l'en-tête invalide.
+- The sensor simulator `api/app/simulator.py`, complete: it publishes fictitious measurements to Kafka, with anomalies at fixed positions (30 messages: 24 valid, 3 invalid, 3 duplicates).
 - **Images**, réseau et manifestes de support, sous réserve des outils et du registre disponibles.
 
 ## Travail à réaliser
