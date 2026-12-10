@@ -2,15 +2,6 @@
 # À PRÉPARER / ADAPTER : Charger DATABASE_URL avant le lancement. Compléter les TODO selon le contrat.
 # CONTRÔLE ATTENDU : Contrôler live/ready/version, puis les routes métier après votre réalisation.
 #
-"""Point d'entrée du socle CampusData, à compléter pendant la séance 2.
-
-Le starter expose uniquement la santé du processus, l'accès DB et la version.
-Il ne contient ni tables (datasets, ingestions, measurements), ni routes
-métier, ni lecture CSV, ni worker d'ingestion.
-En S2, déplacer la connexion vers database.py et inclure le routeur métier.
-Garder une seule source de configuration pour les probes et les services.
-"""
-"""Point d'entrée de l'API CampusData."""
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -20,6 +11,17 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.database import engine
 from app.routes import datasets, ingestions
+
+# """Point d'entrée du socle CampusData, à compléter pendant la séance 2.
+
+# Le starter expose uniquement la santé du processus, l'accès DB et la version.
+# Il ne contient ni tables (datasets, ingestions, measurements), ni routes
+# métier, ni lecture CSV, ni worker d'ingestion.
+# En S2, déplacer la connexion vers database.py et inclure le routeur métier.
+# Garder une seule source de configuration pour les probes et les services.
+# """
+# """Point d'entrée de l'API CampusData."""
+
 
 app = FastAPI(title="CampusData", version="0.1.0")
 app.include_router(datasets)

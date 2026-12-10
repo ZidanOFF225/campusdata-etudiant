@@ -2,7 +2,7 @@
 import csv
 import io
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 
 EXPECTED_HEADER = ["room", "measured_at", "co2_ppm", "temperature_c", "humidity_pct"]
 MAX_ROWS = 10_000

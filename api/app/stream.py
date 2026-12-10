@@ -106,6 +106,7 @@ def handle(raw: bytes | None, now: datetime | None = None) -> str:
                 .on_conflict_do_nothing(index_elements=["dataset_id", "room", "measured_at"])
                 .returning(Measurement.id)
             ).first()
+        
             if inserted is None:
                 outcome = "duplicate"
                 ingestion.rows_duplicate += 1
