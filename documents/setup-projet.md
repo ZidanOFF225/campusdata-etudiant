@@ -439,3 +439,83 @@ curl.exe -sS -o NUL -w "nom déjà pris : %{http_code}`n" -X POST "$API_URL/api/
 curl.exe -sS -o NUL -w "type JSON : %{http_code}`n" -X POST "$API_URL/api/datasets/$DATASET_ID/ingestions?filename=a.csv" -H "Content-Type: application/json" --data "{}"
 curl.exe -sS -o NUL -w "corps vide : %{http_code}`n" -X POST "$API_URL/api/datasets/$DATASET_ID/ingestions?filename=a.csv" -H "Content-Type: text/csv" --data-binary ""
 ```
+
+## 9. Construire et inspecter l'image Docker de l'API
+
+Exécuter ces commandes PowerShell depuis la racine du dépôt étudiant. Elles
+construisent l'image décrite par `api/Dockerfile`, en étiquetant la version
+avec l'identifiant du commit actuellement checkouté :
+
+```powershell
+$APP_VERSION = git rev-parse HEAD
+docker build --build-arg "APP_VERSION=$APP_VERSION" -t campus-api:local .\api
+```
+
+`git rev-parse HEAD` renvoie le hash du commit courant. La variable
+`APP_VERSION` le transmet au Dockerfile, qui l'écrit dans `app/VERSION` pour
+que l'API puisse l'exposer via `/api/version`. Les changements non commités
+ne sont pas identifiés par ce hash; pour une version traçable, vérifier
+`git status` et committer les changements avant le build.
+
+Le dernier argument `.\api` est le contexte de build : Docker y cherche le
+Dockerfile et les fichiers référencés par ses commandes `COPY`. L'option
+`-t campus-api:local` donne à l'image le nom `campus-api` et l'étiquette
+`local`.
+
+Vérifier l'utilisateur configuré dans l'image et sa taille affichée par Docker :
+
+```powershell
+docker run --rm --entrypoint id campus-api:local
+docker image ls campus-api:local
+```
+
+`docker run` crée un conteneur temporaire, remplace le démarrage Uvicorn par
+la commande Linux `id`, affiche l'identité de l'utilisateur puis supprime le
+conteneur grâce à `--rm`. L'image reste disponible. La liste affiche son
+identifiant, son étiquette et sa taille locale estimée; des couches partagées
+avec d'autres images peuvent rendre l'espace réellement ajouté différent.
+
+## 10. Passer de Compose de développement à la pile Docker
+
+Exécuter les commandes PowerShell suivantes depuis la racine du dépôt étudiant.
+Elles arrêtent d'abord `compose.dev.yaml` sans supprimer son volume, chargent
+les variables Compose nécessaires sans afficher le contenu de `.env`, puis
+construisent les images de `compose.yaml` et démarrent sa base de données.
+
+Arrêter la pile de développement sans `-v` afin de conserver ses volumes :
+
+```powershell
+docker compose -f .\compose.dev.yaml down
+```
+
+Charger la version Git et l'adresse DB pour la pile Docker. Dans `.env`,
+`DATABASE_URL` doit utiliser le nom de service `db` et le port `5432` (et non
+`127.0.0.1:5433`, qui sert à l'API lancée directement sur le poste) :
+
+```powershell
+$APP_VERSION = (git rev-parse HEAD).Trim()
+$databaseUrlLine = Get-Content .\.env | Where-Object { $_ -match '^DATABASE_URL=' } | Select-Object -First 1
+if (-not $databaseUrlLine) { throw "DATABASE_URL absent de .env" }
+$env:DATABASE_URL = $databaseUrlLine.Substring("DATABASE_URL=".Length)
+Remove-Variable databaseUrlLine
+if ($env:DATABASE_URL -notmatch '@db:5432/') { throw "Pour Compose, DATABASE_URL doit cibler db:5432" }
+```
+
+Construire les images définies dans `compose.yaml`, démarrer uniquement la
+base, puis contrôler son état :
+
+```powershell
+docker compose build
+docker compose up -d db
+docker compose ps
+```
+
+`docker compose build` construit les images API et Web, en transmettant
+`APP_VERSION` au build de l'API. `docker compose up -d db` démarre uniquement
+PostgreSQL en arrière-plan; attendre que son état soit `healthy` avant de
+continuer. Ces commandes utilisent `compose.yaml` par défaut, pas
+`compose.dev.yaml`.
+
+La pile de développement et la pile complète ont des volumes de base
+distincts. Le volume conservé par `down` n'est pas transféré à l'autre pile.
+Ne pas ajouter `-v` à `down` si les données de développement doivent rester.
