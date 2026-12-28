@@ -519,3 +519,127 @@ continuer. Ces commandes utilisent `compose.yaml` par défaut, pas
 La pile de développement et la pile complète ont des volumes de base
 distincts. Le volume conservé par `down` n'est pas transféré à l'autre pile.
 Ne pas ajouter `-v` à `down` si les données de développement doivent rester.
+
+### Tâche 6 — Prouver la persistance
+
+Après avoir initialisé le schéma et démarré toute la pile Compose, créer un
+jeu témoin et déposer le fichier de référence depuis la racine du dépôt
+étudiant. Le cmdlet adapté à la création du témoin est `Invoke-RestMethod`.
+Le nom horodaté permet de rejouer le scénario :
+
+```powershell
+New-Item -ItemType Directory -Force -Path .\proofs | Out-Null
+$env:CAMPUS_URL = "http://127.0.0.1:8080"
+$proof = ".\proofs\s3-persistance.txt"
+
+$datasetName = "Témoin S3 $(Get-Date -Format 'yyyyMMdd-HHmmss')"
+$createJson = @{ name = $datasetName } | ConvertTo-Json -Compress
+$createBody = [System.Text.Encoding]::UTF8.GetBytes($createJson)
+$dataset = Invoke-RestMethod -Method Post -Uri "$env:CAMPUS_URL/api/datasets" -ContentType "application/json; charset=utf-8" -Body $createBody
+$DATASET_ID = $dataset.id
+if (-not $DATASET_ID) { throw "La création du jeu témoin n'a retourné aucun identifiant." }
+
+$ingestion = Invoke-RestMethod -Method Post -Uri "$env:CAMPUS_URL/api/datasets/$DATASET_ID/ingestions?filename=ref.csv" -ContentType "text/csv" -InFile ".\data\mesures-salles-2026-10-05.csv"
+$INGESTION_ID = $ingestion.id
+if (-not $INGESTION_ID) { throw "Le dépôt du fichier témoin n'a retourné aucun identifiant." }
+
+$ingestion = Invoke-RestMethod -Uri "$env:CAMPUS_URL/api/ingestions/$INGESTION_ID"
+$deadline = (Get-Date).AddSeconds(60)
+while ($ingestion.status -ne "succeeded" -and $ingestion.status -ne "failed" -and (Get-Date) -lt $deadline) {
+  Start-Sleep -Seconds 2
+  $ingestion = Invoke-RestMethod -Uri "$env:CAMPUS_URL/api/ingestions/$INGESTION_ID"
+}
+if ($ingestion.status -ne "succeeded") { throw "L'ingestion du témoin n'a pas réussi (statut : $($ingestion.status))." }
+
+"== AVANT" | Tee-Object -FilePath $proof
+Invoke-RestMethod -Uri "$env:CAMPUS_URL/api/datasets/$DATASET_ID" |
+  Select-Object id, measurement_count |
+  ConvertTo-Json -Compress |
+  Tee-Object -FilePath $proof -Append
+```
+
+Recréer les conteneurs PostgreSQL et API sans supprimer le volume nommé
+`pgdata`, puis vérifier avec `docker compose ps` que la base et l'API sont
+`healthy` :
+
+```powershell
+docker compose up -d --force-recreate db api
+docker compose ps
+```
+
+Relire le même jeu et ajouter la réponse au fichier. L'identifiant doit être
+identique et le nombre de mesures conservées après la recréation :
+
+```powershell
+"== APRÈS" | Tee-Object -FilePath $proof -Append
+Invoke-RestMethod -Uri "$env:CAMPUS_URL/api/datasets/$DATASET_ID" |
+  Select-Object id, measurement_count |
+  ConvertTo-Json -Compress |
+  Tee-Object -FilePath $proof -Append
+```
+
+La preuve `proofs/s3-persistance.txt` doit montrer le même identifiant et le
+même `measurement_count` avant et après. Ne pas exécuter `docker compose down
+-v` pendant ce scénario : cela supprimerait le volume PostgreSQL et les
+données à vérifier.
+
+### Tâche 7 — Simuler une panne de base (20 min)
+
+**But :** vérifier que l'application signale l'indisponibilité de la base et
+redevient prête quand PostgreSQL revient. Exécuter depuis la racine du dépôt
+étudiant, avec la pile Compose démarrée :
+
+```powershell
+docker compose stop db
+curl.exe -sS -o NUL -w 'live  : %{http_code}\n' 'http://127.0.0.1:8080/health/live'
+curl.exe -sS -o NUL -w 'ready : %{http_code}\n' 'http://127.0.0.1:8080/health/ready'
+docker compose logs --tail=5 worker
+```
+
+Pendant la panne, `live` doit rester `200` et `ready` doit signaler une erreur
+HTTP. Les logs du worker doivent montrer l'erreur de connexion à la base.
+Rétablir PostgreSQL, attendre que son état soit `healthy`, puis vérifier le
+retour de la readiness :
+
+```powershell
+docker compose start db
+docker compose ps
+curl.exe -sS -o NUL -w 'ready après reprise : %{http_code}\n' 'http://127.0.0.1:8080/health/ready'
+```
+
+Après reprise, `ready` doit retourner `200`.
+
+### Tâche 7b — Arrêter le consommateur : Kafka garde les messages (15 min)
+
+**But :** prouver qu'aucune mesure du flux n'est perdue quand le consommateur
+s'arrête. Kafka conserve les messages pendant l'arrêt de `stream`, puis le
+consommateur reprend à son dernier offset validé. Le lag représente le nombre
+de messages reçus mais pas encore traités.
+
+Exécuter depuis la racine du dépôt étudiant, avec la pile Compose démarrée et
+le groupe `campus-stream` déjà créé :
+
+```powershell
+New-Item -ItemType Directory -Force -Path .\proofs | Out-Null
+
+function Show-StreamLag {
+  docker compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group campus-stream
+}
+
+docker compose stop stream
+Start-Sleep -Seconds 30
+
+"== consommateur arrêté" | Tee-Object -FilePath .\proofs\s3-flux.txt
+Show-StreamLag | Tee-Object -FilePath .\proofs\s3-flux.txt -Append
+
+docker compose start stream
+Start-Sleep -Seconds 10
+
+"== consommateur relancé" | Tee-Object -FilePath .\proofs\s3-flux.txt -Append
+Show-StreamLag | Tee-Object -FilePath .\proofs\s3-flux.txt -Append
+
+docker compose logs --since 15s stream | Select-Object -First 8
+```
+
+Le lag doit augmenter pendant l'arrêt de `stream`, puis diminuer après son
+redémarrage. Les logs affichent le rattrapage du consommateur.
